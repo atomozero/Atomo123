@@ -4,6 +4,28 @@ Detailed, per-release history of what shipped and the real bugs found
 along the way. This is a diary, not a plan — for current status and
 what's next, see `ROADMAP.md`.
 
+What shipped in v0.9.2, on top of v0.9.1:
+- Real bug: CSV files were written with the line ends of the old Mac
+  (a lone CR), so other programs could read the whole file as one line.
+  They end with LF now. The engine took the right branch only on BeOS
+  (`__BEOS__`), not on Haiku.
+- Real bug: a quotation mark inside a text was written to CSV as it
+  was, and lost when the file was read back. It is written twice now,
+  as other spreadsheets do, and read the same way. Known limit: a text
+  that begins with a quotation mark still loses it, everywhere in the
+  program and not only in CSV; the engine takes it for the mark that
+  makes a value a text, as Sum-It did.
+- Real bug: exporting to CSV a sheet with hundreds of empty rows (or
+  columns) between two cells wrote past the end of a 400-byte buffer.
+- Real bug: `translate sheet.ascd sheet.ods AODS` failed with "No
+  translator found". The XLSX and ODS translators claimed a native file
+  whatever the output asked for, and the wrong one won. They decline
+  now what they can't write. Saving as ODS from the program already
+  worked around this.
+- The CSV, XLSX and ODS translators read the files that the program
+  itself saves (whole workbooks, "ASC2"), not only single sheets. They
+  convert the first sheet, the others are left out.
+
 What shipped in v0.9.1, on top of v0.9.0:
 - The splash screen lasts five seconds in all: four on screen, then a
   one-second fade. The main window still appears under it after three.
