@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include <DataIO.h>
 #include <TranslatorFormats.h>
@@ -29,6 +30,26 @@ static void Check(bool condition, const char *what)
 		printf("FAIL %s\n", what);
 		gFailures++;
 	}
+}
+
+// Una cartella "ASC2" come la salva il programma: nome e lunghezza prima
+// di ogni foglio. Il secondo foglio non e' leggibile apposta: chi esporta
+// deve fermarsi al primo.
+static void WriteBookForTest(BMallocIO* sheet, BMallocIO* book)
+{
+	int32 count = 2, nameLength = 7, length = (int32)sheet->BufferLength();
+	book->Write("ASC2", 4);
+	book->Write(&count, sizeof(count));
+	book->Write(&nameLength, sizeof(nameLength));
+	book->Write("Foglio1", nameLength);
+	book->Write(&length, sizeof(length));
+	book->Write(sheet->Buffer(), length);
+	book->Write(&nameLength, sizeof(nameLength));
+	book->Write("Foglio2", nameLength);
+	length = 4;
+	book->Write(&length, sizeof(length));
+	book->Write("XXXX", length);
+	book->Seek(0, SEEK_SET);
 }
 
 int main()
@@ -144,6 +165,47 @@ int main()
 		status_t anyErr = translator->Identify(&textIn, NULL, NULL, &textInfo, 0);
 		Check(anyErr == B_OK && textInfo.type == kAtomoCsvFormat,
 			"Senza formato richiesto un testo resta riconosciuto come CSV");
+	}
+
+	// Il CSV scritto: fine riga "\n" (era "\r", il vecchio Mac: altri
+	// programmi leggevano tutto come una riga sola), virgolette raddoppiate
+	// dentro un testo, e molte righe vuote in mezzo (il buffer di
+	// ConvertToText era di 400 byte e ne scriveva una per riga vuota).
+	{
+		std::string text = "\"dice \"\"ciao\"\"\",\"nastro 7\"\" blu\",\"x,y\"\r\n1,2,3\n";
+		text.append(1000, '\n');
+		text += "\"ultima\"\n";
+		BMemoryIO in(text.data(), text.size());
+		BMallocIO sheet;
+		status_t inErr = translator->Translate(&in, NULL, NULL, kAtomoNativeFormat, &sheet);
+		Check(inErr == B_OK, "CSV con virgolette e 1000 righe vuote si legge");
+
+		sheet.Seek(0, SEEK_SET);
+		BMallocIO out;
+		status_t outErr = translator->Translate(&sheet, NULL, NULL, kAtomoCsvFormat, &out);
+		Check(outErr == B_OK, "e si riscrive");
+
+		std::string expected = "\"dice \"\"ciao\"\"\",\"nastro 7\"\" blu\",\"x,y\"\n1,2,3";
+		expected.append(1001, '\n');
+		expected += "\"ultima\"";
+		std::string written((const char*)out.Buffer(), out.BufferLength());
+		Check(written == expected,
+			"uguale all'originale: virgolette, righe vuote e fine riga \\n");
+		if (written != expected)
+			printf("scritti %zu byte invece di %zu: [%.60s]\n", written.size(),
+				expected.size(), written.c_str());
+
+		BMallocIO book, bookOut;
+		WriteBookForTest(&sheet, &book);
+		status_t bookErr = translator->Translate(&book, NULL, NULL, kAtomoCsvFormat, &bookOut);
+		Check(bookErr == B_OK && std::string((const char*)bookOut.Buffer(),
+				bookOut.BufferLength()) == expected,
+			"una cartella ASC2 si esporta in CSV (primo foglio)");
+		translator_info bookInfo;
+		book.Seek(0, SEEK_SET);
+		Check(translator->Identify(&book, NULL, NULL, &bookInfo, kAtomoNativeFormat)
+				== B_NO_TRANSLATOR,
+			"una cartella ASC2 non si riscrive in nativo: perderebbe dei fogli");
 	}
 
 	translator->Release();

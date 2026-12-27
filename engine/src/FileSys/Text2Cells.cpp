@@ -95,6 +95,7 @@
 
 
 #include <DataIO.h>
+#include <string>
 
 /* Defines */
 #define kEndIndicator	0x00
@@ -108,7 +109,7 @@ CTextConverter::CTextConverter(BPositionIO& text, CContainer *container)
 	fContainer = container;
 	fQuoteTextFields = false;
 	fFieldSeparator = '\t';
-#if __BEOS__
+#if __BEOS__ || __HAIKU__
 	fRecordSeparator = '\n';
 #else
 	fRecordSeparator = '\r';
@@ -223,7 +224,21 @@ bool CTextConverter::GetNextField (char *s)
 			case 5:
 				ch = GetNextChar();
 				if (ch == '"')
-					state = 3;
+				{
+					// two quotes in a row stand for one
+					ch = GetNextChar();
+					if (ch == '"')
+						*sp++ = ch;
+					else if (ch == fRecordSeparator || ch == fFieldSeparator)
+						state = 4;
+					else if (ch == kEndIndicator)
+						state = kEndState;
+					else
+					{
+						*sp++ = ch;
+						state = 3;
+					}
+				}
 				else if (ch == kEndIndicator)
 					state = kEndState;
 				else
@@ -351,7 +366,8 @@ void CTextConverter::ConvertToText(range *sRange, CCellView *inView)
 {
 	cell c, prevLoc;
 	char s[256];
-	char buffer[400], *bp, *sp;
+	char *sp;
+	std::string buffer;
 	range r;
 	
 	if (!sRange)
@@ -367,7 +383,7 @@ void CTextConverter::ConvertToText(range *sRange, CCellView *inView)
 	{
 		Value v;
 
-		bp = buffer;
+		buffer.clear();
 		fContainer->Lock();
 		fContainer->GetValue(c, v);
 		fContainer->GetCellResult(c, s, sizeof(s), true);
@@ -376,33 +392,38 @@ void CTextConverter::ConvertToText(range *sRange, CCellView *inView)
 		if (prevLoc.v < c.v)
 		{
 			while (prevLoc.v++ < c.v)
-				*bp++ = fRecordSeparator;
+				buffer += (char)fRecordSeparator;
 			prevLoc.h = sRange->left;
 		}
 
 		if (prevLoc.h < c.h)
 		{
 			while (prevLoc.h++ < c.h)
-				*bp++ = fFieldSeparator;
+				buffer += (char)fFieldSeparator;
 		}
 		
 		if (fQuoteTextFields)
 		{
 			if (v.fType == eTextData)
-				*bp++ = '"';
+				buffer += '"';
 		}
 		
 		sp = s;
 		while (*sp)
-			*bp++ = *sp++;
+		{
+			// a quote inside a quoted field is written twice
+			if (*sp == '"' && fQuoteTextFields && v.fType == eTextData)
+				buffer += '"';
+			buffer += *sp++;
+		}
 
 		if (fQuoteTextFields && v.fType == eTextData)
-			*bp++ = '"';
+			buffer += '"';
 		
 #if __BEOS__ || __HAIKU__
-		CHECKWRITE(fText, buffer, bp - buffer);
+		CHECKWRITE(fText, buffer.data(), (ssize_t)buffer.size());
 #else
-		fText.WriteBlock(buffer, bp - buffer);
+		fText.WriteBlock(buffer.data(), buffer.size());
 #endif
 		prevLoc = c;
 	}

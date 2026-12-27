@@ -8,6 +8,7 @@
 */
 
 #include "CsvTranslator.h"
+#include "../common/AscdBook.h"
 
 #include <cstdio>
 #include <cstring>
@@ -477,12 +478,12 @@ status_t CCsvTranslator::Identify(BPositionIO* source,
 		&& outType != kAtomoNativeFormat)
 		return B_NO_TRANSLATOR;
 
-	off_t pos = source->Position();
-	char header[4];
-	ssize_t read = source->Read(header, 4);
-	source->Seek(pos, SEEK_SET);
-
-	bool isAscd = read == 4 && memcmp(header, kASCDMagic, 4) == 0;
+	// Una cartella intera si puo' solo esportare: verso il formato nativo
+	// perderebbe i fogli dopo il primo.
+	AscdSourceKind kind = AscdSourceKindOf(source);
+	if (kind == kAscdBook && outType == kAtomoNativeFormat)
+		return B_NO_TRANSLATOR;
+	bool isAscd = kind != kNotAscd;
 	if (!isAscd && !LooksLikeText(source))
 		return B_NO_TRANSLATOR;
 
@@ -532,6 +533,17 @@ status_t CCsvTranslator::Translate(BPositionIO* source,
 
 	if (outType != kAtomoCsvFormat && outType != kAtomoNativeFormat)
 		return B_NO_TRANSLATOR;
+
+	BMallocIO firstSheet;
+	if (AscdSourceKindOf(source) == kAscdBook)
+	{
+		if (outType == kAtomoNativeFormat)
+			return B_NO_TRANSLATOR;
+		status_t bookErr = ReadFirstSheetOfBook(source, &firstSheet);
+		if (bookErr != B_OK)
+			return bookErr;
+		source = &firstSheet;
+	}
 
 	CContainer* doc = new CContainer(NULL, NULL);
 	// Vero grafo delle dipendenze (roadmap Tier 3): buffer interno

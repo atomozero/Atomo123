@@ -3716,6 +3716,26 @@ static bool ReadCondFormatRulesFromAscdForTest(const unsigned char* data, size_t
 	return true;
 }
 
+// Una cartella "ASC2" come la salva il programma: nome e lunghezza prima
+// di ogni foglio. Il secondo foglio non e' leggibile apposta: chi esporta
+// deve fermarsi al primo.
+static void WriteBookForTest(BMallocIO* sheet, BMallocIO* book)
+{
+	int32 count = 2, nameLength = 7, length = (int32)sheet->BufferLength();
+	book->Write("ASC2", 4);
+	book->Write(&count, sizeof(count));
+	book->Write(&nameLength, sizeof(nameLength));
+	book->Write("Foglio1", nameLength);
+	book->Write(&length, sizeof(length));
+	book->Write(sheet->Buffer(), length);
+	book->Write(&nameLength, sizeof(nameLength));
+	book->Write("Foglio2", nameLength);
+	length = 4;
+	book->Write(&length, sizeof(length));
+	book->Write("XXXX", length);
+	book->Seek(0, SEEK_SET);
+}
+
 int main()
 {
 	// Serve da Fase 12 (import grassetto/corsivo): gFontSizeTable::
@@ -12061,6 +12081,45 @@ int main()
 				}
 			}
 		}
+	}
+
+	// Chi chiede un formato che questo translator non produce deve poter
+	// trovare quello giusto; e una cartella "ASC2" (quel che il programma
+	// salva) si esporta come un foglio singolo.
+	{
+		int32 version = 1, cells = 1, length = 5;
+		int16 row = 1, col = 1;
+		BMallocIO sheet;
+		sheet.Write("ASCD", 4);
+		sheet.Write(&version, sizeof(version));
+		sheet.Write(&cells, sizeof(cells));
+		sheet.Write(&row, sizeof(row));
+		sheet.Write(&col, sizeof(col));
+		sheet.Write(&length, sizeof(length));
+		sheet.Write("prova", length);
+		BMallocIO book;
+		WriteBookForTest(&sheet, &book);
+		sheet.Seek(0, SEEK_SET);
+
+		translator_info info;
+		Check(translator->Identify(&sheet, NULL, NULL, &info, 'AODS') == B_NO_TRANSLATOR,
+			"Identify non rivendica un foglio nativo per il formato di un altro translator");
+		Check(translator->Identify(&sheet, NULL, NULL, &info, kAtomoXlsxFormat) == B_OK,
+			"Identify rivendica un foglio nativo per il proprio formato");
+		Check(translator->Identify(&book, NULL, NULL, &info, kAtomoXlsxFormat) == B_OK,
+			"Identify rivendica anche una cartella ASC2");
+		Check(translator->Identify(&book, NULL, NULL, &info, kAtomoNativeFormat)
+				== B_NO_TRANSLATOR,
+			"ma non per riscriverla in nativo: perderebbe dei fogli");
+
+		BMallocIO exported, back;
+		Check(translator->Translate(&book, NULL, NULL, kAtomoXlsxFormat, &exported) == B_OK,
+			"la cartella ASC2 si esporta");
+		exported.Seek(0, SEEK_SET);
+		Check(translator->Translate(&exported, NULL, NULL, kAtomoNativeFormat, &back) == B_OK
+				&& std::string((const char*)back.Buffer(), back.BufferLength()).find("prova")
+					!= std::string::npos,
+			"e rileggendola il contenuto del primo foglio c'e'");
 	}
 
 	translator->Release();

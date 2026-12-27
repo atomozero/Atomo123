@@ -8,6 +8,7 @@
 */
 
 #include "XlsxTranslator.h"
+#include "../common/AscdBook.h"
 #include "MiniZip.h"
 
 #include <algorithm>
@@ -11477,6 +11478,15 @@ status_t CXlsxTranslator::Identify(BPositionIO* source,
 	const translation_format* format, BMessage* extension,
 	translator_info* info, uint32 outType)
 {
+	// Il dato va rivendicato solo se chi chiama vuole uno dei formati che
+	// questo translator sa produrre (stesso controllo di CsvTranslator).
+	// Senza, un sorgente nativo veniva rivendicato da XLSX e da ODS con la
+	// stessa qualita', per qualunque uscita: vinceva sempre lo stesso, e
+	// "translate foglio.ascd foglio.ods AODS" falliva con "No translator
+	// found".
+	if (outType != 0 && outType != kAtomoXlsxFormat && outType != kAtomoNativeFormat)
+		return B_NO_TRANSLATOR;
+
 	off_t pos = source->Position();
 	unsigned char header[4];
 	ssize_t read = source->Read(header, 4);
@@ -11485,7 +11495,11 @@ status_t CXlsxTranslator::Identify(BPositionIO* source,
 	// Riconosce anche un sorgente ASCD nativo: serve per l'esportazione
 	// (ASCD -> XLSX), la direzione opposta della normale importazione
 	// gestita sotto -- stesso approccio di CsvTranslator/OdsTranslator.
-	if (read == 4 && memcmp(header, kASCDMagic, 4) == 0)
+	// Una cartella intera si puo' solo esportare: verso il formato nativo
+	// perderebbe i fogli dopo il primo.
+	AscdSourceKind kind = AscdSourceKindOf(source);
+	if (kind == kAscdSheet
+		|| (kind == kAscdBook && outType != kAtomoNativeFormat))
 	{
 		info->type = kAtomoNativeFormat;
 		info->group = kAtomoSheetGroup;
@@ -11549,6 +11563,17 @@ status_t CXlsxTranslator::Translate(BPositionIO* source,
 		outType = kAtomoNativeFormat;
 	if (outType != kAtomoNativeFormat && outType != kAtomoXlsxFormat)
 		return B_NO_TRANSLATOR;
+
+	BMallocIO firstSheet;
+	if (AscdSourceKindOf(source) == kAscdBook)
+	{
+		if (outType == kAtomoNativeFormat)
+			return B_NO_TRANSLATOR;
+		status_t bookErr = ReadFirstSheetOfBook(source, &firstSheet);
+		if (bookErr != B_OK)
+			return bookErr;
+		source = &firstSheet;
+	}
 
 	if (info->type == kAtomoNativeFormat)
 	{
